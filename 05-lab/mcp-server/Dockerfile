@@ -18,6 +18,8 @@ EXPOSE 8080
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
+ENV PORT=8080
+ENV MCP_HOST=0.0.0.0
 
 # Run the application
 CMD ["python", "weather.py"]

@@ -1,5 +1,7 @@
 # Phân biệt MCP và Function Calling
 
+Xem [bài làm Day 08](BAI-LAM.md) để chạy bộ tự chấm và đọc lời giải câu hỏi thảo luận.
+
 Đây là hai khái niệm hay bị nhầm lẫn nhưng thực ra ở **hai tầng khác nhau**, và **bổ sung cho nhau** chứ không thay thế.
 
 ## Cấu trúc repo

@@ -1,153 +1,69 @@
-#!/usr/bin/env python3
-"""
-Verification script for Weather Agent setup
-Checks if all components are configured correctly
-"""
+"""Verify MCP discovery and tool execution without invoking Gemini."""
+
+import argparse
+import asyncio
 import os
 import sys
-from pathlib import Path
 
-def check_environment():
-    """Check if .env file exists and is configured"""
-    print("🔍 Checking environment configuration...")
-    
-    env_file = Path(".env")
-    if not env_file.exists():
-        print("❌ .env file not found")
-        print("   Run: echo 'GOOGLE_API_KEY=your_key' > .env")
-        return False
-    
-    # Check if GOOGLE_API_KEY is set
-    from dotenv import load_dotenv
-    load_dotenv()
-    
-    api_key = os.getenv("GOOGLE_API_KEY")
-    if not api_key or api_key == "your_google_api_key_here":
-        print("❌ GOOGLE_API_KEY not configured in .env")
-        print("   Get key from: https://aistudio.google.com/apikey")
-        return False
-    
-    print(f"✅ GOOGLE_API_KEY configured ({api_key[:10]}...)")
-    return True
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
-def check_dependencies():
-    """Check if required packages are installed"""
-    print("\n🔍 Checking dependencies...")
-    
-    required_packages = [
-        ("google.adk", "Google ADK"),
-        ("google.generativeai", "Google Generative AI"),
-        ("mcp", "MCP"),
-        ("fastmcp", "FastMCP"),
-        ("dotenv", "python-dotenv"),
-        ("httpx", "httpx"),
-    ]
-    
-    all_installed = True
-    for package, name in required_packages:
-        try:
-            __import__(package)
-            print(f"✅ {name}")
-        except ImportError:
-            print(f"❌ {name} not installed")
-            all_installed = False
-    
-    if not all_installed:
-        print("\n   Install with: uv sync")
-        print("   Or: pip install google-adk google-generativeai mcp fastmcp python-dotenv httpx")
-    
-    return all_installed
+from weather_agent.agent import MCP_SERVER_URL, root_agent
 
-def check_agent_structure():
-    """Check if agent directory structure is correct"""
-    print("\n🔍 Checking agent structure...")
-    
-    required_files = [
-        "weather_agent/agent.py",
-        "weather_agent/__init__.py",
-    ]
-    
-    all_exist = True
-    for file_path in required_files:
-        path = Path(file_path)
-        if path.exists():
-            print(f"✅ {file_path}")
-        else:
-            print(f"❌ {file_path} not found")
-            all_exist = False
-    
-    return all_exist
+EXPECTED_TOOLS = {"get_current_weather", "get_forecast", "health_check"}
 
-def check_mcp_server():
-    """Check if MCP server is accessible"""
-    print("\n🔍 Checking MCP server connectivity...")
 
-    # Cùng URL mà weather_agent/agent.py dùng (biến môi trường MCP_SERVER_URL)
-    from dotenv import load_dotenv
-    load_dotenv()
-    server_url = os.getenv("MCP_SERVER_URL", "http://localhost:8085/mcp")
+async def call_text(session: ClientSession, name: str, arguments: dict) -> str:
+    result = await session.call_tool(name, arguments)
+    if result.isError:
+        raise RuntimeError(f"The server reported a tool error for {name}.")
+    return "\n".join(part.text for part in result.content if part.type == "text")
 
+
+async def verify(city: str | None) -> None:
+    toolset = root_agent.tools[0]
     try:
-        import httpx
+        tools = {tool.name for tool in await toolset.get_tools()}
+        missing = EXPECTED_TOOLS - tools
+        if missing:
+            raise RuntimeError(f"ADK could not discover: {', '.join(sorted(missing))}")
+        print("ADK discovered:", ", ".join(sorted(tools)))
+    finally:
+        await toolset.close()
 
-        response = httpx.get(server_url, timeout=10.0)
-        # GET thuần lên endpoint MCP thường bị từ chối (400/405/406) vì thiếu
-        # header/session MCP — nhưng có phản hồi nghĩa là server đang chạy.
-        if response.status_code < 500:
-            print(f"✅ MCP server reachable at {server_url} (HTTP {response.status_code})")
-            return True
-        print(f"⚠️  MCP server returned status {response.status_code}")
-        return False
+    async with streamable_http_client(MCP_SERVER_URL) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            health = await call_text(session, "health_check", {})
+            if "Weather MCP Server is running" not in health:
+                raise RuntimeError("Unexpected health_check response.")
+            print(health)
+            if city:
+                for name, args, prefix in (
+                    ("get_current_weather", {"city": city}, "Current Weather for "),
+                    ("get_forecast", {"city": city, "days": 3}, "Weather Forecast for "),
+                ):
+                    response = await call_text(session, name, args)
+                    if not response.strip().startswith(prefix):
+                        raise RuntimeError(f"{name}: {response}")
+                    print(response.strip())
 
-    except Exception as e:
-        print(f"❌ Cannot reach MCP server at {server_url}: {e}")
-        print("   Start it: cd ../mcp-server && uv run python weather.py")
-        return False
 
-def check_agent_import():
-    """Try to import the agent"""
-    print("\n🔍 Checking agent import...")
-    
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--city", help="Also verify both weather tools for this city.")
+    args = parser.parse_args()
     try:
-        # Suppress warnings during import
-        import warnings
-        warnings.filterwarnings("ignore")
-        
-        from weather_agent import root_agent
-        print(f"✅ Agent imported successfully: {root_agent.name}")
-        print(f"   Model: {root_agent.model}")
-        return True
-    except Exception as e:
-        print(f"❌ Failed to import agent: {e}")
-        return False
-
-def main():
-    """Run all verification checks"""
-    print("=" * 60)
-    print("Weather Agent Setup Verification")
-    print("=" * 60)
-    print()
-    
-    checks = [
-        check_environment(),
-        check_dependencies(),
-        check_agent_structure(),
-        check_mcp_server(),
-        check_agent_import(),
-    ]
-    
-    print("\n" + "=" * 60)
-    if all(checks):
-        print("✅ All checks passed!")
-        print("\n🚀 Ready to start!")
-        print("   Run: uv run adk web")
-        print("\n📍 Then open: http://localhost:8000")
-        return 0
-    else:
-        print("❌ Some checks failed")
-        print("\n⚠️  Fix the issues above and run this script again")
+        asyncio.run(verify(args.city))
+    except Exception as exc:
+        print(f"MCP verification failed: {exc}", file=sys.stderr)
         return 1
+
+    key = os.getenv("GOOGLE_API_KEY", "").strip()
+    if not key or key == "your_gemini_api_key":
+        print("Set GOOGLE_API_KEY in mcp-client/.env to chat with Gemini.")
+    return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())
-

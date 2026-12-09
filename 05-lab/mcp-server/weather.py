@@ -1,12 +1,17 @@
 from typing import Any
-import asyncio
+import argparse
+import logging
 import httpx
 import os
 from mcp.server.fastmcp import FastMCP
 
-# Initialize FastMCP server
+logger = logging.getLogger(__name__)
+# HTTPX logs full URLs at INFO, including the WeatherAPI key in the query string.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 port = int(os.getenv("PORT", 8085))
-mcp = FastMCP("weather", host="0.0.0.0", port=port)
+host = os.getenv("MCP_HOST", "0.0.0.0" if os.getenv("K_SERVICE") else "127.0.0.1")
+mcp = FastMCP("weather", host=host, port=port)
 
 # Constants
 WEATHERAPI_BASE = "https://api.weatherapi.com/v1"
@@ -19,31 +24,29 @@ async def make_weather_request(endpoint: str, params: dict[str, str]) -> dict[st
     """Make a request to the WeatherAPI with proper error handling."""
     # Check if API key is set
     if not API_KEY:
-        print("ERROR: WeatherAPI key not set. Please set WEATHERAPI_KEY environment variable.")
+        logger.warning("WEATHERAPI_KEY is missing")
         return None
         
     headers = {
         "User-Agent": USER_AGENT,
     }
     # Add API key to parameters
-    params["key"] = API_KEY
+    query = {**params, "key": API_KEY}
     
     url = f"{WEATHERAPI_BASE}/{endpoint}"
     
     async with httpx.AsyncClient() as client:
         try:
-            response = await client.get(url, headers=headers, params=params, timeout=30.0)
+            response = await client.get(url, headers=headers, params=query, timeout=30.0)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as e:
-            print(f"HTTP Error {e.response.status_code}: {e.response.text}")
-            return None
+            logger.warning("WeatherAPI returned HTTP %s", e.response.status_code)
         except httpx.RequestError as e:
-            print(f"Request Error: {e}")
-            return None
-        except Exception as e:
-            print(f"Unexpected error: {e}")
-            return None
+            logger.warning("WeatherAPI request failed (%s)", type(e).__name__)
+        except ValueError:
+            logger.warning("WeatherAPI returned invalid JSON")
+    return None
 
 @mcp.tool()
 async def get_current_weather(city: str) -> str:
@@ -88,8 +91,11 @@ async def get_forecast(city: str, days: int = 3) -> str:
 
     Args:
         city: City name (e.g., "Hanoi", "Haiphong", "Danang", "Brisbane", "Sydney", "Melbourne")
-        days: Number of days to forecast (1-3 for free tier, max 10 for paid)
+        days: Number of days to forecast (1-3)
     """
+    if days < 1:
+        return "Please request a forecast of at least one day."
+
     # Limit days to 3 for free tier
     days = min(days, 3)
     
@@ -135,18 +141,8 @@ async def health_check() -> str:
     """Health check endpoint for deployment verification."""
     return "✅ Weather MCP Server is running! Ready to provide weather data for Australian cities and worldwide."
 
-print("✅ MCP server initialized with Streamable HTTP transport")
-print("🔧 Available tools: get_current_weather, get_forecast, health_check")
-
 if __name__ == "__main__":
-    import sys
-    
-    is_cloud_run = bool(os.getenv("PORT"))
-    is_standalone = len(sys.argv) == 1 and sys.stdin.isatty()
-    
-    if is_cloud_run or is_standalone:
-        print(f"🚀 Starting MCP server on http://0.0.0.0:{port}/mcp")
-        mcp.run(transport="streamable-http")
-    else:
-        print("Starting FastMCP server in stdio mode for local client", file=sys.stderr)
-        mcp.run()
+    parser = argparse.ArgumentParser(description="Start the weather MCP server.")
+    parser.add_argument("--stdio", action="store_true", help="Use standard I/O instead of HTTP.")
+    args = parser.parse_args()
+    mcp.run(transport="stdio" if args.stdio else "streamable-http")

@@ -1,90 +1,70 @@
-# Lab 05 — Weather Agent with Remote MCP Server
+# Lab 05 — Weather Agent qua MCP
 
-A weather agent built with Google ADK that connects to an MCP server via Streamable HTTP transport.
-
-## Architecture
-
-```
-┌─────────────────┐   Streamable HTTP    ┌─────────────────┐      REST       ┌─────────────────┐
-│   ADK Agent     │ ──────────────────── │   MCP Server    │ ─────────────── │  WeatherAPI.com │
-│  (mcp-client)   │   localhost:8085/mcp │  (mcp-server)   │                 │                 │
-└─────────────────┘                      └─────────────────┘                 └─────────────────┘
+```text
+ADK Web → weather_agent (Gemini) → FastMCP (/mcp) → WeatherAPI.com
+                                  Streamable HTTP
 ```
 
-## Tools
+Google ADK khám phá ba công cụ của server qua MCP. Gemini chọn công cụ và tham số. ADK thực thi lời gọi rồi chuyển kết quả về Gemini để trả lời.
 
-| Tool | Description |
-|------|-------------|
-| `get_current_weather(city)` | Get current weather conditions for a city |
-| `get_forecast(city, days)` | Get weather forecast (1–3 days) |
-| `health_check()` | Verify server is running |
+| Công cụ | Kết quả |
+| --- | --- |
+| `get_current_weather(city)` | Nhiệt độ, độ ẩm, gió và điều kiện thời tiết hiện tại |
+| `get_forecast(city, days)` | Dự báo từ 1 đến 3 ngày, mặc định 3 ngày |
+| `health_check()` | Trạng thái của MCP server |
 
-## ADK làm gì trong Lab này?
+## Chạy trên Windows
 
-ADK (Agent Development Kit) đóng vai trò **MCP Client** 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                                                                 │
-│  1. KẾT NỐI tới MCP Server qua Streamable HTTP                  │
-│     StreamableHTTPConnectionParams(url="localhost:8085/mcp")    │
-│                                                                 │
-│  2. KHÁM PHÁ tools tự động (list_tools)                         │
-│     McpToolset → tự hỏi server "anh có tool gì?"                │
-│     → nhận về: get_current_weather, get_forecast, health_check  │
-│                                                                 │
-│  3. TRUYỀN tools cho LLM (Gemini)                               │
-│     Agent(model="gemini-2.5-flash", tools=[weather_tools])      │
-│     → Gemini biết nó có thể gọi 3 tools trên                    │
-│                                                                 │
-│  4. ĐIỀU PHỐI vòng lặp Function Calling                         │
-│     User hỏi → Gemini chọn tool → ADK gọi MCP Server            │
-│     → nhận kết quả → đưa lại cho Gemini tổng hợp                │
-│                                                                 │
-│  5. CUNG CẤP giao diện web (adk web)                            │
-│     → http://localhost:8000 để chat với agent                   │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+Cần Python 3.12 và [uv](https://docs.astral.sh/uv/getting-started/installation/). Chạy mỗi khối trong một cửa sổ PowerShell riêng, bắt đầu từ thư mục `05-lab`.
 
-So với bài 02 (viết client thủ công bằng `mcp.ClientSession`), ADK giúp bạn **không phải viết vòng lặp function calling thủ công** nữa. Toàn bộ luồng list_tools → model quyết định → call_tool → model tổng hợp được ADK xử lý tự động.
+**Cửa sổ 1 — MCP server**
 
-## Setup
-
-### 1. MCP Server
-
-```bash
+```powershell
 cd mcp-server
-uv sync
-
-# Set your WeatherAPI key (get one free at https://weatherapi.com)
-export WEATHERAPI_KEY="your_weatherapi_key"
-
-# Start the server (runs on port 8085 by default)
-uv run python weather.py
+uv sync --locked --python 3.12
+$env:WEATHERAPI_KEY = Read-Host "WeatherAPI key" -MaskInput
+uv run --locked python weather.py
 ```
 
-The server will be available at `http://localhost:8085/mcp`.
+Lấy khóa ở [WeatherAPI](https://www.weatherapi.com/). Có thể bỏ dòng nhập khóa nếu chỉ chạy kiểm tra kết nối và `health_check`. Server mặc định nghe tại `http://127.0.0.1:8085/mcp`.
 
-### 2. ADK Agent (Client)
+**Cửa sổ 2 — ADK Web**
 
-```bash
+```powershell
 cd mcp-client
-uv sync
-
-# Create .env file with your Gemini API key
-echo "GOOGLE_API_KEY=your_gemini_api_key" > .env
-
-# Start ADK web interface
-uv run adk web
+uv sync --locked --python 3.12
+Copy-Item .env.example .env
+notepad .env
+uv run --locked python verify_setup.py
+uv run --locked adk web
 ```
 
-Open http://localhost:8000 in your browser, select `weather_agent`, and ask about the weather.
+Chỉ chạy `Copy-Item` khi tạo `.env` lần đầu. Điền khóa từ [Google AI Studio](https://aistudio.google.com/apikey) vào `GOOGLE_API_KEY`. Mở [ADK Web](http://127.0.0.1:8000/), chọn `weather_agent`, rồi hỏi “Thời tiết Hà Nội hiện tại thế nào?” hoặc “Dự báo thời tiết Đà Nẵng trong 3 ngày”.
 
-## Configuration
+Sau khi chạy `uv sync`, có thể gọi trực tiếp `& .\.venv\Scripts\python.exe weather.py`, `& .\.venv\Scripts\python.exe verify_setup.py` và `& .\.venv\Scripts\adk.exe web` tại thư mục tương ứng.
 
-| Variable | Where | Description |
-|----------|-------|-------------|
-| `WEATHERAPI_KEY` | mcp-server | API key from weatherapi.com |
-| `GOOGLE_API_KEY` | mcp-client/.env | Gemini API key |
-| `PORT` | mcp-server (env) | Override server port (default: 8085) |
-| `MCP_SERVER_URL` | mcp-client/.env | MCP endpoint the agent connects to (default: `http://localhost:8085/mcp`; set to your Cloud Run URL + `/mcp` when deployed) |
+## Kiểm tra
+
+Từ `mcp-client`:
+
+```powershell
+uv run --locked python test_lab.py
+uv run --locked python verify_setup.py
+uv run --locked python verify_setup.py --city Hanoi
+```
+
+- `test_lab.py` tự chạy hai server HTTP nội bộ. ADK Runner thực thi lời gọi MCP và nhận kết quả thời tiết. Bài kiểm tra dùng mô hình theo kịch bản và dữ liệu thời tiết cố định, gồm trạng thái server, thời tiết hiện tại, dự báo 3 ngày và số ngày không hợp lệ.
+- `verify_setup.py` kiểm tra ADK khám phá đủ công cụ và gọi `health_check` trên server đang chạy. Thêm `--city Hanoi` để kiểm tra hai công cụ bằng WeatherAPI thật khi server có khóa.
+- Để kiểm tra toàn bộ luồng với Gemini và WeatherAPI thật, nhập cả hai khóa rồi gửi câu hỏi qua ADK Web.
+
+## Cấu hình
+
+| Biến | Nơi đặt | Mặc định |
+| --- | --- | --- |
+| `WEATHERAPI_KEY` | Môi trường server | Cần cho dữ liệu thời tiết thật |
+| `GOOGLE_API_KEY` | `mcp-client/.env` | Cần cho Gemini |
+| `MCP_SERVER_URL` | `mcp-client/.env` | `http://127.0.0.1:8085/mcp` |
+| `PORT` | Môi trường server | `8085` khi chạy Python trực tiếp, `8080` trong Docker |
+| `MCP_HOST` | Môi trường server | `127.0.0.1` khi chạy local, `0.0.0.0` trong Docker và Cloud Run |
+
+Trên Cloud Run, đặt `MCP_SERVER_URL` thành URL của dịch vụ kèm đường dẫn `/mcp`.
